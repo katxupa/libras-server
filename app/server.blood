@@ -1,0 +1,153 @@
+namespace libras_app
+
+/// The largest body of a translation request, in bytes.
+pub const MAX_BODY_BYTES: u64 = 16_384
+
+/// What the server needs to answer.
+pub struct Site {
+    pub dictionary: libras.Dictionary
+    /// The folder with the page, the avatar and `signs/`. Without it, there is
+    /// only the API.
+    pub public_dir: Option<str>
+    /// The clips in `signs/`, without `.glb`. `.None` means all of them exist.
+    pub clips: Option<Vec<str>>
+    pub cors_origin: str
+}
+
+@derive(std.Json)
+priv struct Health {
+    status: str
+    signs: u64
+}
+
+@derive(std.Json)
+priv struct Failure {
+    error: str
+}
+
+priv const HEALTH: u32 = 0
+priv const CLIPS: u32 = 1
+priv const SIGN: u32 = 2
+priv const TRANSLATE: u32 = 3
+priv const HOME: u32 = 4
+priv const FILE: u32 = 5
+
+pub layer App.Libras(site: view Site): http.App needs { std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/health", HEALTH)?
+        b.add(.Get, "/api/clips", CLIPS)?
+        // Some glosses have a slash, as in "TIO/TIA".
+        b.add(.Get, "/api/signs/{gloss}", SIGN, http.RoutePolicy { encoding: .Encoded })?
+        b.add(.Post, "/api/translate", TRANSLATE)?
+        b.add(.Get, "/", HOME)?
+        b.add(.Get, "/*path", FILE)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        answer(site, req)
+            .with_header("Access-Control-Allow-Origin", site.cors_origin)
+            .with_header("Vary", "Origin")
+            .with_header("X-Content-Type-Options", "nosniff")
+    }
+}
+
+priv fn answer(site: Site, req: http.Request) -> http.Response needs { std.sys.Fs } {
+    if req.method() == .Options {
+        return http.Response.no_content()
+            .with_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            .with_header("Access-Control-Allow-Headers", "Content-Type")
+    }
+    match req.route_id {
+        HEALTH => json(200, Health { status: "ok", signs: site.dictionary.size() })
+        CLIPS => {
+            let none: Vec<str> = []
+            json(200, site.clips.clone() ?? none)
+        }
+        SIGN => sign(site, req.param(0) ?? "")
+        TRANSLATE => translation(site, req.body_bytes())
+        HOME => file(site, "index.html", req)
+        FILE => file(site, req.param(0) ?? "", req)
+        _ => not_found()
+    }
+}
+
+priv fn json<T: std.Json>(status: u16, value: T) -> http.Response {
+    http.Response.json(status, value).with_content_type("application/json; charset=utf-8")
+}
+
+priv fn refuse(status: u16, message: str) -> http.Response {
+    json(status, Failure { error: message.clone() })
+}
+
+priv fn not_found() -> http.Response { refuse(404, "Não encontrado.") }
+
+/// A piece of the path with its `%C3%83` turned back into letters.
+priv fn decode_path(raw: str) -> Option<str> {
+    let out = ""
+    std.url.decode_segment(raw, mut out) catch { std.Malformed => return .None }
+    .Some(out)
+}
+
+priv fn sign(site: Site, raw: str) -> http.Response {
+    let .Some(gloss) = decode_path(raw) else { return refuse(400, "Caminho inválido.") }
+    let .Some(entry) = site.dictionary.find_gloss(gloss) else { return refuse(404, "Gesto não encontrado.") }
+    json(200, entry)
+}
+
+priv fn translation(site: Site, body: [u8]) -> http.Response {
+    if body.len() > MAX_BODY_BYTES { return refuse(413, "Pedido demasiado grande.") }
+    let _valid = std.json.decode_value_bytes(body, 64) catch { std.json.Bad { .. } => return refuse(400, "JSON inválido.") }
+    let field = std.json.Cursor.new(body).opt_str("text") catch { std.json.Bad { .. } => .None }
+    let text = libras.check_text(field ?? "") catch { libras.BadText { message } => return refuse(400, message) }
+    json(200, libras.translate(text, site.dictionary, { name => site.has_clip(name) }))
+}
+
+priv fn Site.has_clip(site: Site, name: str) -> bool {
+    if site.clips is .Some(clips) { clips.contains(name) } else { true }
+}
+
+/// A file of the public folder. The browser always asks again, and a file that
+/// did not change costs only a 304.
+priv fn file(site: Site, raw: str, req: http.Request) -> http.Response needs { std.sys.Fs } {
+    let .Some(root) = site.public_dir else { return not_found() }
+    let .Some(name) = decode_path(raw) else { return refuse(400, "Caminho inválido.") }
+    let options = http.FileOptions {
+        index: .None,
+        cache_control: .Some("no-cache"),
+        redirect_trailing_slash: false,
+        max_buffered_bytes: 67_108_864,
+    }
+    let found = http.serve_file(std.path.OsPath.from_str(root), raw, req, options)
+    if found.status >= 500 { return refuse(500, "Erro interno.") }
+    if found.status >= 400 { return not_found() }
+    if found.status == 304 { return found }
+    found.with_content_type(content_type(name))
+}
+
+priv fn content_type(name: str) -> str {
+    let low = std.text.lower(name)
+    if low.ends_with(".html") { return "text/html; charset=utf-8" }
+    if low.ends_with(".js") { return "text/javascript; charset=utf-8" }
+    if low.ends_with(".css") { return "text/css; charset=utf-8" }
+    if low.ends_with(".json") { return "application/json; charset=utf-8" }
+    if low.ends_with(".wasm") { return "application/wasm" }
+    if low.ends_with(".glb") { return "model/gltf-binary" }
+    if low.ends_with(".gltf") { return "model/gltf+json" }
+    if low.ends_with(".png") { return "image/png" }
+    if low.ends_with(".webp") { return "image/webp" }
+    if low.ends_with(".svg") { return "image/svg+xml" }
+    "application/octet-stream"
+}
+
+/// The clips of a folder, in order and without `.glb`. A folder that does not
+/// exist has none.
+pub fn list_clips(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return names }
+    for entry in entries {
+        if std.text.lower(entry.name).ends_with(".glb") {
+            names.push(entry.name[0..entry.name.len() - 4].clone())
+        }
+    }
+    names.sort()
+    names
+}

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="pt">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pré-visualizar gestos</title>
+    <style>
+      :root { color-scheme: light; font-family: system-ui, sans-serif; }
+      body { margin: 0; display: grid; grid-template-columns: 220px 1fr; height: 100vh; background: #f1f5f9; color: #0f172a; }
+      aside { overflow-y: auto; padding: 12px; background: #fff; border-right: 1px solid #e2e8f0; }
+      h1 { font-size: 15px; margin: 0 0 8px; color: #163567; }
+      ul { list-style: none; margin: 0; padding: 0; }
+      button { font: inherit; }
+      li button { width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+      li button[aria-current="true"] { background: #163567; color: #fff; }
+      main { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
+      canvas { width: 100%; height: 100%; display: block; }
+      .controls { display: flex; gap: 12px; align-items: center; padding: 10px 14px; background: #fff; border-top: 1px solid #e2e8f0; }
+      input[type="range"] { flex: 1; }
+      @media (max-width: 640px) { body { grid-template-columns: 1fr; grid-template-rows: 30vh 1fr; } }
+    </style>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <aside>
+      <h1>Gestos</h1>
+      <ul id="clips"></ul>
+    </aside>
+    <main>
+      <canvas id="cena"></canvas>
+      <div class="controls">
+        <button id="tocar" type="button">▶ Tocar</button>
+        <input id="tempo" type="range" min="0" max="1" step="0.01" value="0" aria-label="Tempo do clip" />
+        <output id="rotulo">0.00 s</output>
+        <label><input id="mao" type="checkbox" /> Aproximar da mão</label>
+      </div>
+    </main>
+    <script type="module">
+      // Ferramenta de autoria: ver um clip de perto e parado em qualquer instante.
+      // ?clip=letra-a&t=0.25&mao=1 abre já nesse estado.
+      import * as THREE from "three";
+      import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+      import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+
+      const parametros = new URLSearchParams(location.search);
+      const canvas = document.getElementById("cena");
+      const tempo = document.getElementById("tempo");
+      const rotulo = document.getElementById("rotulo");
+      const mao = document.getElementById("mao");
+
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      renderer.setClearColor(0xe2e8f0);
+      const cena = new THREE.Scene();
+      cena.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 2.2));
+      const luz = new THREE.DirectionalLight(0xffffff, 1.6);
+      luz.position.set(1, 2, 2);
+      cena.add(luz);
+      const camara = new THREE.PerspectiveCamera(30, 1, 0.05, 20);
+
+      // Ferramenta de quem afina gestos: pede sempre a versão atual do clip
+      // (sem isto, um clip regerado podia aparecer com a versão em cache).
+      const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setRequestHeader({ "Cache-Control": "no-cache" });
+      const { scene: avatar } = await loader.loadAsync("avatar.glb");
+      cena.add(avatar);
+      const mixer = new THREE.AnimationMixer(avatar);
+      const maoDireita = avatar.getObjectByName("RightHand");
+      const cabeca = avatar.getObjectByName("Head");
+
+      let acao = null;
+      let aTocar = false;
+
+      function enquadrar() {
+        const alvo = new THREE.Vector3();
+        if (mao.checked) {
+          maoDireita.getWorldPosition(alvo);
+          camara.position.set(alvo.x, alvo.y + 0.05, alvo.z + 0.55);
+        } else {
+          cabeca.getWorldPosition(alvo);
+          alvo.y -= 0.3;
+          camara.position.set(0, alvo.y + 0.05, 2.3);
+        }
+        camara.lookAt(alvo.x, alvo.y + (mao.checked ? 0.05 : 0), alvo.z);
+      }
+
+      function ajustar() {
+        const { clientWidth: largura, clientHeight: altura } = canvas;
+        renderer.setSize(largura, altura, false);
+        camara.aspect = largura / altura;
+        camara.updateProjectionMatrix();
+      }
+
+      async function abrir(nome, instante = 0) {
+        const { animations } = await loader.loadAsync(`signs/${encodeURIComponent(nome)}.glb`);
+        mixer.stopAllAction();
+        acao = mixer.clipAction(animations[0]);
+        acao.play();
+        tempo.max = animations[0].duration.toFixed(2);
+        irPara(instante);
+        for (const botao of document.querySelectorAll("#clips button")) {
+          botao.setAttribute("aria-current", String(botao.textContent === nome));
+        }
+      }
+
+      function irPara(instante) {
+        if (!acao) return;
+        acao.time = Number(instante);
+        mixer.update(0);
+        tempo.value = acao.time;
+        rotulo.textContent = `${acao.time.toFixed(2)} s`;
+      }
+
+      const lista = document.getElementById("clips");
+      for (const nome of await (await fetch("api/clips")).json()) {
+        const item = document.createElement("li");
+        const botao = document.createElement("button");
+        botao.type = "button";
+        botao.textContent = nome;
+        botao.addEventListener("click", () => abrir(nome));
+        item.append(botao);
+        lista.append(item);
+      }
+
+      tempo.addEventListener("input", () => irPara(tempo.value));
+      document.getElementById("tocar").addEventListener("click", () => {
+        aTocar = !aTocar;
+        if (aTocar && acao && acao.time >= Number(tempo.max)) irPara(0);
+      });
+      mao.checked = parametros.get("mao") === "1";
+
+      const relogio = new THREE.Clock();
+      new ResizeObserver(ajustar).observe(canvas);
+      ajustar();
+      renderer.setAnimationLoop(() => {
+        const delta = relogio.getDelta();
+        if (aTocar && acao) {
+          irPara(Math.min(acao.time + delta, Number(tempo.max)));
+          if (acao.time >= Number(tempo.max)) aTocar = false;
+        }
+        enquadrar();
+        renderer.render(cena, camara);
+      });
+
+      if (parametros.get("clip")) abrir(parametros.get("clip"), parametros.get("t") ?? 0);
+    </script>
+  </body>
+</html>

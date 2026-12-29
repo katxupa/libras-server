@@ -1,0 +1,124 @@
+namespace libras
+
+/// One sentence of the text, without its final punctuation.
+@derive(Eq, std.Show)
+pub struct Sentence {
+    pub text: str
+    pub question: bool
+}
+
+/// The plain letter for an accented Latin one, or "" when there is nothing to
+/// change. Blood 0.0.26 has no Unicode normalization, so this table lists the
+/// letters that JavaScript's `normalize("NFD")` would split.
+priv fn base(c: std.text.Char) -> str {
+    let one = ""
+    one.push_char(c)
+    match one {
+        "à" | "á" | "â" | "ã" | "ä" | "å" | "ā" | "ă" | "ą" | "ǎ" | "ǟ" | "ǡ" | "ǻ" | "ȁ" | "ȃ" | "ȧ" | "ḁ" | "ạ" | "ả" | "ấ" | "ầ" | "ẩ" | "ẫ" | "ậ" | "ắ" | "ằ" | "ẳ" | "ẵ" | "ặ" => "a"
+        "ḃ" | "ḅ" | "ḇ" => "b"
+        "ç" | "ć" | "ĉ" | "ċ" | "č" | "ḉ" => "c"
+        "ď" | "ḋ" | "ḍ" | "ḏ" | "ḑ" | "ḓ" => "d"
+        "è" | "é" | "ê" | "ë" | "ē" | "ĕ" | "ė" | "ę" | "ě" | "ȅ" | "ȇ" | "ȩ" | "ḕ" | "ḗ" | "ḙ" | "ḛ" | "ḝ" | "ẹ" | "ẻ" | "ẽ" | "ế" | "ề" | "ể" | "ễ" | "ệ" => "e"
+        "ḟ" => "f"
+        "ĝ" | "ğ" | "ġ" | "ģ" | "ǧ" | "ǵ" | "ḡ" => "g"
+        "ĥ" | "ȟ" | "ḣ" | "ḥ" | "ḧ" | "ḩ" | "ḫ" | "ẖ" => "h"
+        "ì" | "í" | "î" | "ï" | "ĩ" | "ī" | "ĭ" | "į" | "ǐ" | "ȉ" | "ȋ" | "ḭ" | "ḯ" | "ỉ" | "ị" => "i"
+        "ĵ" | "ǰ" => "j"
+        "ķ" | "ǩ" | "ḱ" | "ḳ" | "ḵ" => "k"
+        "ĺ" | "ļ" | "ľ" | "ḷ" | "ḹ" | "ḻ" | "ḽ" => "l"
+        "ḿ" | "ṁ" | "ṃ" => "m"
+        "ñ" | "ń" | "ņ" | "ň" | "ǹ" | "ṅ" | "ṇ" | "ṉ" | "ṋ" => "n"
+        "ò" | "ó" | "ô" | "õ" | "ö" | "ō" | "ŏ" | "ő" | "ơ" | "ǒ" | "ǫ" | "ǭ" | "ȍ" | "ȏ" | "ȫ" | "ȭ" | "ȯ" | "ȱ" | "ṍ" | "ṏ" | "ṑ" | "ṓ" | "ọ" | "ỏ" | "ố" | "ồ" | "ổ" | "ỗ" | "ộ" | "ớ" | "ờ" | "ở" | "ỡ" | "ợ" => "o"
+        "ṕ" | "ṗ" => "p"
+        "ŕ" | "ŗ" | "ř" | "ȑ" | "ȓ" | "ṙ" | "ṛ" | "ṝ" | "ṟ" => "r"
+        "ś" | "ŝ" | "ş" | "š" | "ș" | "ṡ" | "ṣ" | "ṥ" | "ṧ" | "ṩ" => "s"
+        "ţ" | "ť" | "ț" | "ṫ" | "ṭ" | "ṯ" | "ṱ" | "ẗ" => "t"
+        "ù" | "ú" | "û" | "ü" | "ũ" | "ū" | "ŭ" | "ů" | "ű" | "ų" | "ư" | "ǔ" | "ǖ" | "ǘ" | "ǚ" | "ǜ" | "ȕ" | "ȗ" | "ṳ" | "ṵ" | "ṷ" | "ṹ" | "ṻ" | "ụ" | "ủ" | "ứ" | "ừ" | "ử" | "ữ" | "ự" => "u"
+        "ṽ" | "ṿ" => "v"
+        "ŵ" | "ẁ" | "ẃ" | "ẅ" | "ẇ" | "ẉ" | "ẘ" => "w"
+        "ẋ" | "ẍ" => "x"
+        "ý" | "ÿ" | "ŷ" | "ȳ" | "ẏ" | "ẙ" | "ỳ" | "ỵ" | "ỷ" | "ỹ" => "y"
+        "ź" | "ż" | "ž" | "ẑ" | "ẓ" | "ẕ" => "z"
+        "ß" => "ss"
+        _ => ""
+    }
+}
+
+/// Accents written as characters of their own, such as `^` or U+0301.
+priv fn is_accent(c: std.text.Char) -> bool {
+    let u: u32 = c
+    if u >= 0x300 && u <= 0x36f { return true }
+    if u >= 0x2b0 && u <= 0x2ff { return true }
+    u == 0x5e || u == 0x60 || u == 0xa8 || u == 0xaf || u == 0xb4 || u == 0xb7 || u == 0xb8
+}
+
+/// Search key: no accents and in capitals, so "Férias" and "ferias" find the
+/// same sign.
+pub fn key(word: str) -> str {
+    let out = ""
+    let low = std.text.lower(word)
+    for c in low.chars() {
+        if !is_accent(c) {
+            let plain = base(c)
+            if plain.is_empty() { out.push_char(c) } else { out.push(plain) }
+        }
+    }
+    std.text.upper(out)
+}
+
+/// Capitals with the accents kept, as in a gloss: "férias" gives "FÉRIAS".
+pub fn capitals(word: str) -> str {
+    std.text.upper(word.replace("ß", "ss"))
+}
+
+/// Lower-case words. A hyphen stays only between two letters or digits
+/// ("segunda-feira"); all other punctuation is dropped.
+pub fn tokenize(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let word = ""
+    let hyphen = false
+    let low = std.text.lower(text)
+    for c in low.chars() {
+        if std.text.is_alphanumeric(c) {
+            if hyphen { word.push("-") }
+            hyphen = false
+            word.push_char(c)
+        } else if c == '-' && !hyphen && !word.is_empty() {
+            // Wait for the next character before keeping it.
+            hyphen = true
+        } else {
+            hyphen = false
+            if !word.is_empty() { words.push(std.mem.take(mut word)) }
+        }
+    }
+    if !word.is_empty() { words.push(word) }
+    words
+}
+
+/// Splits on `.`, `!`, `?` and `;`. A sentence is a question when a `?` is in
+/// the punctuation right after it. Blank sentences are dropped.
+pub fn split_sentences(text: str) -> Vec<Sentence> {
+    let sentences: Vec<Sentence> = []
+    let current = ""
+    let question = false
+    let ended = false
+    for c in text.chars() {
+        if c == '.' || c == '!' || c == '?' || c == ';' {
+            ended = true
+            if c == '?' { question = true }
+        } else {
+            if ended {
+                push_sentence(mut sentences, std.mem.take(mut current), question)
+                question = false
+                ended = false
+            }
+            current.push_char(c)
+        }
+    }
+    push_sentence(mut sentences, current, question)
+    sentences
+}
+
+priv fn push_sentence(mut sentences: Vec<Sentence>, move text: str, question: bool) {
+    if !text.trim().is_empty() { sentences.push(Sentence { text, question }) }
+}

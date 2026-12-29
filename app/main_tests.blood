@@ -1,0 +1,49 @@
+namespace libras_app
+
+priv fn setting_refusal() -> str needs { std.sys.Env } {
+    let _s = read_settings() catch { BadSetting { message } => return message }
+    ""
+}
+
+test "read_settings: valores por omissão" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+        assert read_settings()? == Settings {
+            port: 4000, any_host: false, public_dir: "public",
+            dictionary_path: "public/dictionary.json", cors_origin: "http://localhost:3000",
+        }
+    }
+}
+
+test "read_settings: lê as variáveis de ambiente" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("PORT", "8080"), ("HOST", "0.0.0.0"), ("PUBLIC_DIR", "/srv/site")])?) } {
+        let s = read_settings()?
+        assert s.port == 8080
+        assert s.any_host
+        assert s.dictionary_path == "/srv/site/dictionary.json"
+    }
+}
+
+test "read_settings: recusa valores errados" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("PORT", "99999")])?) } { assert setting_refusal().contains("PORT") }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("PORT", "abc")])?) } { assert setting_refusal().contains("PORT") }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("HOST", "example.com")])?) } { assert setting_refusal().contains("HOST") }
+}
+
+test "load_dictionary: usa o exemplo quando falta o completo" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("public")?
+        std.sys.write_text("public/example-dictionary.json", "[{\"gloss\":\"SIM\"}]")?
+        let settings = Settings {
+            port: 4000, any_host: false, public_dir: "public",
+            dictionary_path: "public/dictionary.json", cors_origin: "",
+        }
+        assert load_dictionary(settings)?.size() == 1
+        std.sys.write_text("public/dictionary.json", "[{\"gloss\":\"SIM\"},{\"gloss\":\"EU\"}]")?
+        assert load_dictionary(settings)?.size() == 2
+    }
+}
+
+test "gloss_line: a glosa numa linha, com o dicionário" {
+    let d = libras.parse_dictionary(std.bytes.of_str("[{\"gloss\":\"TER-POSSE\",\"words\":[\"ter\"]}]"))?
+    assert gloss_line("Eu não tenho contrato.", d) == "EU TER-POSSE CONTRATO NÃO"
+}

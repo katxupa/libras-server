@@ -1,0 +1,114 @@
+namespace libras
+
+/// The longest text accepted, counted as JavaScript counts it.
+pub const MAX_TEXT_LENGTH: u64 = 2_000
+
+/// A sign and the position, in `gloss`, of the gloss it belongs to. A spelled
+/// word gives several signs for the same gloss.
+@derive(Eq, std.Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct TranslatedSign {
+    pub gloss: str
+    pub fsw: Option<str>
+    pub animation: str
+    pub source: str
+    pub gloss_index: u64
+    /// Whether there is a `signs/<animation>.glb` for this sign.
+    pub has_clip: bool
+}
+
+/// A sentence and its part of `gloss`: from `gloss_start` up to `gloss_end`.
+@derive(Eq, std.Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct TranslatedSentence {
+    pub text: str
+    pub gloss_start: u64
+    pub gloss_end: u64
+}
+
+@derive(Eq, std.Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Translation {
+    pub text: str
+    pub gloss: Vec<str>
+    pub sentences: Vec<TranslatedSentence>
+    /// The SignWriting of each gloss, also of those the avatar has to spell.
+    pub sign_writing: Vec<Option<str>>
+    pub signs: Vec<TranslatedSign>
+}
+
+/// Why a text was refused, in Portuguese.
+@derive(Eq, std.Show)
+pub struct BadText {
+    pub message: str
+}
+
+/// The text to translate, without spaces around it.
+pub fn check_text(text: str) -> str fails { BadText } {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { fail BadText { message: missing_text() } }
+    if utf16_len(text) > MAX_TEXT_LENGTH {
+        fail BadText { message: "O texto não pode passar de $MAX_TEXT_LENGTH caracteres." }
+    }
+    trimmed.clone()
+}
+
+pub fn missing_text() -> str {
+    "Indique o texto a traduzir no campo \"text\"."
+}
+
+/// JavaScript counts characters outside the basic plane, such as emoji, twice.
+priv fn utf16_len(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() {
+        let u: u32 = c
+        n += if u >= 0x10000 { 2 } else { 1 }
+    }
+    n
+}
+
+/// Translates a text. `has_clip` says whether the avatar has a clip.
+pub fn translate(text: str, dictionary: Dictionary, has_clip: (str) -> bool) -> Translation {
+    let gloss: Vec<str> = []
+    let sentences: Vec<TranslatedSentence> = []
+    let glossed = sentences_to_gloss(text, { word =>
+        if dictionary.find_word(word) is .Some(entry) { .Some(entry.gloss.clone()) } else { .None }
+    })
+    for sentence in glossed {
+        let start = gloss.len()
+        for item in sentence.gloss { gloss.push(item.clone()) }
+        sentences.push(TranslatedSentence {
+            text: sentence.text.clone(),
+            gloss_start: start,
+            gloss_end: gloss.len(),
+        })
+    }
+
+    let sign_writing: Vec<Option<str>> = []
+    let signs: Vec<TranslatedSign> = []
+    for i in 0..gloss.len() {
+        let entry = dictionary.find_gloss(gloss[i])
+        sign_writing.push(if entry is .Some(found) { found.fsw.clone() } else { .None })
+        for sign in signs_with_clips(gloss[i], dictionary, has_clip) {
+            signs.push(TranslatedSign {
+                gloss: sign.gloss.clone(),
+                fsw: sign.fsw.clone(),
+                animation: sign.animation.clone(),
+                source: sign.source.clone(),
+                gloss_index: i,
+                has_clip: has_clip(sign.animation),
+            })
+        }
+    }
+    Translation { text: text.clone(), gloss, sentences, sign_writing, signs }
+}
+
+/// The dictionary knows far more signs than the avatar can make. One without a
+/// clip is spelled, so the avatar does not stand still.
+priv fn signs_with_clips(gloss: str, dictionary: Dictionary, has_clip: (str) -> bool) -> Vec<Sign> {
+    let signs = dictionary.to_signs(gloss)
+    if signs.len() == 1 && signs[0].source == "dictionary" && !has_clip(signs[0].animation) {
+        return dictionary.fingerspell(gloss)
+    }
+    signs
+}

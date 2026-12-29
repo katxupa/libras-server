@@ -1,0 +1,75 @@
+namespace libras
+
+// Ported from normalize.test.ts and the splitSentences part of gloss.test.ts.
+
+test "key: sem acentos e em maiúsculas" {
+    assert key("Salário") == "SALARIO"
+    assert key("não faço férias") == "NAO FACO FERIAS"
+}
+
+test "key: a mesma chave com e sem acentos" {
+    assert key("Férias") == key("ferias")
+    assert key("À") == "A"
+}
+
+test "key: aceita acentos separados da letra" {
+    assert key("na\u{303}o") == "NAO"
+}
+
+test "key: letras de outras línguas" {
+    assert key("DHṚTARĀṢṬRA") == "DHRTARASTRA"
+    assert key("Straße") == "STRASSE"
+    assert key("ARA^CAJU") == "ARACAJU"
+}
+
+test "capitals: mantém os acentos" {
+    assert capitals("férias") == "FÉRIAS"
+    assert capitals("straße") == "STRASSE"
+}
+
+test "tokenize: separa palavras, mantém hífenes e descarta pontuação" {
+    let got = tokenize("Na Segunda-feira, eu trabalho 8 horas!")
+    let want: Vec<str> = ["na", "segunda-feira", "eu", "trabalho", "8", "horas"]
+    assert got == want
+}
+
+test "tokenize: lista vazia sem palavras" {
+    assert tokenize("?!").is_empty()
+    assert tokenize("").is_empty()
+}
+
+test "tokenize: só mantém o hífen entre duas letras ou números" {
+    let got = tokenize("-olá- a--b guarda-chuva-")
+    let want: Vec<str> = ["olá", "a", "b", "guarda-chuva"]
+    assert got == want
+}
+
+test "tokenize: maiúsculas com acento passam a minúsculas" {
+    let got = tokenize("INSPEÇÃO É")
+    let want: Vec<str> = ["inspeção", "é"]
+    assert got == want
+}
+
+test "split_sentences: separa as frases e marca as perguntas" {
+    let got = split_sentences("Olá. Qual é o seu nome? Obrigado")
+    let want: Vec<Sentence> = [
+        Sentence { text: "Olá", question: false },
+        Sentence { text: " Qual é o seu nome", question: true },
+        Sentence { text: " Obrigado", question: false },
+    ]
+    assert got == want
+}
+
+test "split_sentences: ignora frases vazias" {
+    assert split_sentences(" . ?").is_empty()
+    assert split_sentences("").is_empty()
+}
+
+test "split_sentences: pontuação repetida conta como uma só" {
+    let got = split_sentences("Sério?! Sim...")
+    let want: Vec<Sentence> = [
+        Sentence { text: "Sério", question: true },
+        Sentence { text: " Sim", question: false },
+    ]
+    assert got == want
+}

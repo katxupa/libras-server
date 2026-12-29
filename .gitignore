@@ -1,0 +1,8 @@
+.blood/
+/libras
+/public/libras.wasm
+/public/clips.json
+
+# Not ours to publish until their licences are checked.
+/public/dictionary.json
+/public/avatar.glb

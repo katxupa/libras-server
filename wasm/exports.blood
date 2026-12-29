@@ -1,0 +1,82 @@
+namespace libras_wasm
+
+// What JavaScript calls. Text goes in as UTF-8 bytes; answers come out as JSON.
+// `public/libras.js` is the other half.
+
+/// What stays in memory between calls.
+priv struct Loaded {
+    dictionary: libras.Dictionary
+    clips: Set<str>
+}
+
+@derive(std.Json)
+priv struct Failure {
+    error: str
+}
+
+priv fn failure(message: str) -> str { std.json.encode(Failure { error: message.clone() }) }
+
+/// Keeps a dictionary and the list of clips, and gives the number that stands
+/// for them. 0 means one of them was refused.
+pub fn load(dictionary: [u8], clips: [u8]) -> u64 {
+    let parsed = libras.parse_dictionary(dictionary) catch { libras.BadDictionary { .. } => return 0 }
+    let names = std.json.decode_bytes<Vec<str>>(clips) catch { std.json.Bad { .. } => return 0 }
+    let set: Set<str> = Set.new()
+    for name in names { set.insert(name.clone()) }
+    std.hot.try_box_new(Loaded { dictionary: parsed, clips: set }).ok() ?? 0
+}
+
+/// The translation as JSON, or `{"error":"..."}`.
+pub fn translate(handle: u64, text: [u8]) -> str {
+    let answer = std.hot.try_with_box<Loaded, str>(handle, { loaded => answer_with(loaded, text) })
+    answer ?? failure("O dicionário não está carregado.")
+}
+
+priv fn answer_with(loaded: Loaded, text: [u8]) -> str {
+    let words = std.text.from_utf8_slice(text) catch { std.Malformed => return failure("Texto inválido.") }
+    let checked = libras.check_text(words) catch { libras.BadText { message } => return failure(message) }
+    std.json.encode(libras.translate(checked, loaded.dictionary, { name => loaded.clips.contains(name) }))
+}
+
+/// How many signs the dictionary has.
+pub fn size(handle: u64) -> u64 {
+    std.hot.try_with_box<Loaded, u64>(handle, { loaded => loaded.dictionary.size() }) ?? 0
+}
+
+pub fn unload(handle: u64) -> bool { std.hot.try_box_drop<Loaded>(handle) }
+
+@export("libras_load")
+pub fn c_load(dictionary: [u8], clips: [u8]) -> u64 { load(dictionary, clips) }
+
+/// Writes the answer in `out` and gives its length. When that is more than
+/// `out` holds, nothing is written: call again with more room.
+@export("libras_translate")
+pub fn c_translate(handle: u64, text: [u8], mut out: [u8]) -> u32 {
+    let answer = translate(handle, text)
+    let bytes = std.bytes.of_str(answer)
+    if bytes.len() <= out.len() {
+        for i in 0..bytes.len() { out[i] = bytes[i] }
+    }
+    bytes.len().to_u32()
+}
+
+@export("libras_size")
+pub fn c_size(handle: u64) -> u32 { size(handle).to_u32() }
+
+@export("libras_unload")
+pub fn c_unload(handle: u64) -> u32 { if unload(handle) { 1 } else { 0 } }
+
+/// Only here so the build keeps the functions above: it drops what the entry
+/// does not reach.
+@export("libras_root")
+pub fn root(keep: u32) -> u32 {
+    if keep == 1 {
+        let none: [u8; 1] = [0]
+        let out: [u8; 1] = [0]
+        let handle = c_load(none, none)
+        let _n = c_translate(handle, none, mut out)
+        let _s = c_size(handle)
+        let _u = c_unload(handle)
+    }
+    0
+}

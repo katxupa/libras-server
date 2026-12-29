@@ -1,0 +1,10 @@
+/// The translation for the browser, as WebAssembly. No access to anything.
+Package {
+    name: "libras_wasm"
+    version: "0.1.0"
+    entry: "libras_wasm.root"
+    deps: [Dep { name: "libras", caps: [] }]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["libras_*"] }
+}

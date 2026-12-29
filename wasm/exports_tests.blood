@@ -1,0 +1,38 @@
+namespace libras_wasm
+
+priv const DICTIONARY: str = """
+    [{"gloss":"EU","words":["eu"]},{"gloss":"NÃO","words":["não"]}]
+    """
+
+priv fn sample() -> u64 {
+    load(std.bytes.of_str(DICTIONARY), std.bytes.of_str("[\"eu\"]"))
+}
+
+test "load e size: guardam o dicionário entre chamadas" {
+    let handle = sample()
+    assert handle != 0
+    assert size(handle) == 2
+    assert unload(handle)
+    assert size(handle) == 0
+}
+
+test "load: recusa um dicionário ou uma lista inválidos" {
+    assert load(std.bytes.of_str("{}"), std.bytes.of_str("[]")) == 0
+    assert load(std.bytes.of_str("[]"), std.bytes.of_str("{")) == 0
+}
+
+test "translate: responde em JSON" {
+    let handle = sample()
+    let answer = translate(handle, std.bytes.of_str(" Eu não. "))
+    assert answer.starts_with("{\"text\":\"Eu não.\",\"gloss\":[\"EU\",\"NÃO\"]")
+    assert unload(handle)
+}
+
+test "translate: os erros também vêm em JSON" {
+    let handle = sample()
+    assert translate(handle, std.bytes.of_str("  ")).starts_with("{\"error\":")
+    let broken: Vec<u8> = [0xff, 0xfe]
+    assert translate(handle, broken) == "{\"error\":\"Texto inválido.\"}"
+    assert unload(handle)
+    assert translate(handle, std.bytes.of_str("eu")).contains("não está carregado")
+}

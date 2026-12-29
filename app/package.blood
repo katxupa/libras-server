@@ -1,0 +1,10 @@
+/// The program people run: the HTTP server and the command line.
+Package {
+    name: "libras_app"
+    version: "0.1.0"
+    entry: "libras_app.main"
+    deps: [
+        Dep { name: "libras", caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

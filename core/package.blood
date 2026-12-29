@@ -1,0 +1,8 @@
+/// The translation from Portuguese to Libras. It has no access to files, the
+/// network or the clock, so it runs the same in a terminal, server or browser.
+Package {
+    name: "libras"
+    version: "0.1.0"
+    caps: []
+    test_caps: []
+}

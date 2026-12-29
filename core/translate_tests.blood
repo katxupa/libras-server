@@ -1,0 +1,110 @@
+namespace libras
+
+// Ported from translate.test.ts and the extractText part of server.test.ts.
+
+priv fn all_clips(_name: str) -> bool { true }
+
+/// Each sign as "gloss:source:position", to compare them at a glance.
+priv fn summary(t: Translation) -> Vec<str> {
+    [ "${s.gloss}:${s.source}:${s.gloss_index}" for s in t.signs ]
+}
+
+priv fn clips_of(t: Translation) -> Vec<bool> { [ s.has_clip for s in t.signs ] }
+
+test "translate: dá a glosa e os gestos, soletrando o que falta" {
+    let d = parse_dictionary("""
+    [
+    {"gloss":"EU","words":["eu"]},
+    {"gloss":"TRABALHAR","words":["trabalhar","trabalho"]},
+    {"gloss":"NÃO","words":["não"]}
+    ]
+    """)?
+    let result = translate("Eu não trabalho na IGT.", d, all_clips)
+    let gloss: Vec<str> = ["EU", "TRABALHAR", "IGT", "NÃO"]
+    assert result.gloss == gloss
+    let signs: Vec<str> = [
+        "EU:dictionary:0",
+        "TRABALHAR:dictionary:1",
+        "LETRA-I:fingerspelling:2",
+        "LETRA-G:fingerspelling:2",
+        "LETRA-T:fingerspelling:2",
+        "NÃO:dictionary:3",
+    ]
+    assert summary(result) == signs
+    let clips: Vec<bool> = [true, true, true, true, true, true]
+    assert clips_of(result) == clips
+}
+
+test "translate: marca os gestos que têm clip" {
+    let d = parse_dictionary(j("[{'gloss':'EU','words':['eu']},{'gloss':'SIM','words':['sim']}]"))?
+    // SIM has no clip: it is spelled, and its letters have none either.
+    let want: Vec<bool> = [true, false, false, false]
+    assert clips_of(translate("Eu sim", d, { name => name == "eu" })) == want
+}
+
+priv const NO_CLIP: str = """
+    [
+    {"gloss":"EU","words":["eu"],"fsw":"M500x500S10000480x480"},
+    {"gloss":"SIM","words":["sim"],"fsw":"M501x501S10001480x480"},
+    {"gloss":"LETRA-S","fsw":null}
+    ]
+    """
+
+test "translate: um gesto sem clip é soletrado" {
+    let d = parse_dictionary(NO_CLIP)?
+    let result = translate("Eu sim", d, { name => name == "eu" || name == "letra-s" })
+    let signs: Vec<str> = [
+        "EU:dictionary:0", "LETRA-S:fingerspelling:1", "LETRA-I:fingerspelling:1", "LETRA-M:fingerspelling:1",
+    ]
+    assert summary(result) == signs
+    let clips: Vec<bool> = [true, true, false, false]
+    assert clips_of(result) == clips
+}
+
+test "translate: dá o SignWriting de cada glosa, mesmo das soletradas" {
+    let d = parse_dictionary(NO_CLIP)?
+    let result = translate("Eu sim inspeção", d, { name => name == "eu" })
+    let want: Vec<Option<str>> = [.Some("M500x500S10000480x480"), .Some("M501x501S10001480x480"), .None]
+    assert result.sign_writing == want
+}
+
+test "translate: dá cada frase com o intervalo das suas glosas" {
+    let d = parse_dictionary(j("[{'gloss':'EU','words':['eu']},{'gloss':'NÃO','words':['não']}]"))?
+    let result = translate("Eu não. Olá! De.", d, all_clips)
+    let gloss: Vec<str> = ["EU", "NÃO", "OLÁ"]
+    assert result.gloss == gloss
+    let sentences: Vec<TranslatedSentence> = [
+        TranslatedSentence { text: "Eu não", gloss_start: 0, gloss_end: 2 },
+        TranslatedSentence { text: "Olá", gloss_start: 2, gloss_end: 3 },
+        // A sentence of dropped words only is empty: readers must skip it.
+        TranslatedSentence { text: "De", gloss_start: 3, gloss_end: 3 },
+    ]
+    assert result.sentences == sentences
+}
+
+test "translate: o JSON tem os nomes e a ordem do original" {
+    let d = parse_dictionary(j("[{'gloss':'EU','words':['eu']}]"))?
+    let want = j("{'text':'Eu','gloss':['EU'],'sentences':[{'text':'Eu','glossStart':0,'glossEnd':1}],'signWriting':[null],'signs':[{'gloss':'EU','fsw':null,'animation':'eu','source':'dictionary','glossIndex':0,'hasClip':true}]}")
+    assert std.json.encode(translate("Eu", d, all_clips)) == want
+}
+
+priv fn text_refusal(text: str) -> str {
+    let _t = check_text(text) catch { BadText { message } => return message }
+    ""
+}
+
+test "check_text: tira os espaços e recusa texto vazio" {
+    assert check_text("  Eu não.  ")? == "Eu não."
+    assert text_refusal("   ").contains("text")
+}
+
+test "check_text: limita o tamanho, contando como o JavaScript" {
+    let a = ""
+    for _i in 0..2_000 { a.push("á") }
+    assert text_refusal(a) == ""
+    a.push("a")
+    assert text_refusal(a).contains("2000")
+    let emoji = ""
+    for _i in 0..1_001 { emoji.push("😀") }
+    assert text_refusal(emoji).contains("2000")
+}

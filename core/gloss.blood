@@ -1,0 +1,126 @@
+namespace libras
+
+// Portuguese to Libras gloss, by rules. This is an approximation: Libras has
+// its own grammar (space, classifiers, facial expressions) that rules miss.
+//
+// - articles, prepositions, contractions and linking verbs are dropped;
+// - conjugated verbs become infinitives (EU TER, not EU TENHO);
+// - negation goes to the end of the sentence (EU ENTENDER NÃO);
+// - in questions, the question word goes last (SEU NOME QUAL).
+
+/// A sentence and the gloss it gave, so a reader can follow the avatar.
+@derive(Eq, std.Show)
+pub struct GlossedSentence {
+    pub text: str
+    pub gloss: Vec<str>
+}
+
+/// Words Libras does not sign. `word` is a `key`: capitals without accents.
+priv fn is_function_word(word: str) -> bool {
+    match word {
+        "O" | "A" | "OS" | "AS" | "UM" | "UMA" | "UNS" | "UMAS" => true
+        "DE" | "DO" | "DA" | "DOS" | "DAS" | "EM" | "NO" | "NA" | "NOS" | "NAS" => true
+        "AO" | "AOS" | "PELO" | "PELA" | "PELOS" | "PELAS" | "POR" | "PARA" => true
+        "E" | "OU" | "QUE" | "SE" => true
+        "SAO" | "SOU" | "SOMOS" | "ERA" | "FOI" | "SER" => true
+        "ESTA" | "ESTAO" | "ESTOU" | "ESTAMOS" | "ESTAR" => true
+        _ => false
+    }
+}
+
+/// The gloss of a question word, from its `key`.
+priv fn question_gloss(word: str) -> Option<str> {
+    match word {
+        "QUE" => .Some("O-QUE")
+        "QUEM" => .Some("QUEM")
+        "ONDE" => .Some("ONDE")
+        "QUANDO" => .Some("QUANDO")
+        "COMO" => .Some("COMO")
+        "QUAL" | "QUAIS" => .Some("QUAL")
+        "QUANTO" | "QUANTA" => .Some("QUANTO")
+        "PORQUE" => .Some("POR-QUE")
+        _ => .None
+    }
+}
+
+/// The infinitive of a common conjugated verb, from its `key`. Not complete:
+/// the dictionary also accepts verb forms of its own.
+priv fn infinitive(word: str) -> Option<str> {
+    match word {
+        "TENHO" | "TEM" | "TEMOS" | "TINHA" => .Some("ter")
+        "VOU" | "VAI" | "VAMOS" | "VAO" | "FUI" => .Some("ir")
+        "QUERO" | "QUER" | "QUEREMOS" => .Some("querer")
+        "POSSO" | "PODE" | "PODEM" => .Some("poder")
+        "FACO" | "FAZ" | "FIZ" => .Some("fazer")
+        "SEI" | "SABE" => .Some("saber")
+        "PRECISO" | "PRECISA" => .Some("precisar")
+        "GOSTO" | "GOSTA" => .Some("gostar")
+        "ENTENDO" | "ENTENDE" => .Some("entender")
+        "RECEBO" | "RECEBE" | "RECEBI" => .Some("receber")
+        _ => .None
+    }
+}
+
+/// The words of a sentence. A compound the dictionary does not know, such as
+/// "inspeção-geral", is split so each part can be translated.
+priv fn sentence_words(text: str, lookup: (str) -> Option<str>) -> Vec<str> {
+    let words: Vec<str> = []
+    for token in tokenize(text) {
+        if token.contains("-") && lookup(token).is_none() {
+            for part in token.split("-") { words.push(part.clone()) }
+        } else {
+            words.push(token.clone())
+        }
+    }
+    words
+}
+
+/// The dictionary's gloss, first for the infinitive and then for the word as
+/// written. Unknown words become their own gloss, in capitals.
+priv fn word_gloss(word: str, word_key: str, lookup: (str) -> Option<str>) -> str {
+    let lemma = infinitive(word_key) ?? word.clone()
+    if lookup(lemma) is .Some(found) { return found }
+    if lookup(word) is .Some(found) { return found }
+    capitals(lemma)
+}
+
+priv fn sentence_to_gloss(sentence: Sentence, lookup: (str) -> Option<str>) -> Vec<str> {
+    let gloss: Vec<str> = []
+    let questions: Vec<str> = []
+    let negated = false
+    for word in sentence_words(sentence.text, lookup) {
+        let word_key = key(word)
+        if word_key == "NAO" {
+            negated = true
+        } else if sentence.question && question_gloss(word_key) is .Some(found) {
+            questions.push(found)
+        } else if !is_function_word(word_key) {
+            gloss.push(word_gloss(word, word_key, lookup))
+        }
+    }
+    if negated { gloss.push("NÃO") }
+    for question in move questions { gloss.push(question) }
+    gloss
+}
+
+/// The gloss of each sentence. `lookup` gives the dictionary's gloss for a
+/// word, or `.None`.
+pub fn sentences_to_gloss(text: str, lookup: (str) -> Option<str>) -> Vec<GlossedSentence> {
+    let out: Vec<GlossedSentence> = []
+    for sentence in split_sentences(text) {
+        out.push(GlossedSentence {
+            text: sentence.text.trim(),
+            gloss: sentence_to_gloss(sentence, lookup),
+        })
+    }
+    out
+}
+
+/// The gloss of the whole text, as one list.
+pub fn to_gloss(text: str, lookup: (str) -> Option<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for sentence in sentences_to_gloss(text, lookup) {
+        for item in sentence.gloss { out.push(item.clone()) }
+    }
+    out
+}

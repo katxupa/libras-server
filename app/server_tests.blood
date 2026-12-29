@@ -1,0 +1,232 @@
+namespace libras_app
+
+// Ported from server.test.ts. `http.call` asks the app without a socket, and
+// the files live in memory.
+
+priv const DICTIONARY: str = """
+    [{"gloss":"EU","words":["eu"]},{"gloss":"NÃO","words":["não"]}]
+    """
+
+priv fn write_files() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("public/signs")?
+    std.sys.write_text("public/signs/eu.glb", "glb")?
+    std.sys.write_text("public/notas.txt", "texto")?
+    std.sys.write_text("public/index.html", "<p>ok</p>")?
+    std.sys.write_text("segredo.txt", "segredo")?
+}
+
+priv fn full_site() -> Site needs { std.sys.Fs } fails { std.sys.IoError, libras.BadDictionary } {
+    write_files()?
+    Site {
+        dictionary: libras.parse_dictionary(std.bytes.of_str(DICTIONARY))?,
+        public_dir: .Some("public"),
+        clips: .Some(list_clips("public/signs")),
+        cors_origin: "https://igt.example",
+    }
+}
+
+priv fn api_only() -> Site fails { libras.BadDictionary } {
+    Site {
+        dictionary: libras.parse_dictionary(std.bytes.of_str(DICTIONARY))?,
+        public_dir: .None,
+        clips: .None,
+        cors_origin: "http://localhost:3000",
+    }
+}
+
+priv fn body_of(r: http.Response) -> str {
+    match r.body {
+        .Text(text) => text.clone()
+        .Bytes(bytes) => std.text.from_utf8_slice(bytes) ?? "?"
+        _ => ""
+    }
+}
+
+priv fn header_of(r: http.Response, name: str) -> str { r.header(name) ?? "" }
+
+test "servidor: health com o número de gestos e os cabeçalhos" {
+    provide { std.sys.MemFs } {
+        let site = full_site()?
+        provide { App.Libras(site) } {
+            let r = http.call(.Get, "/health")
+            assert r.status == 200
+            assert body_of(r) == "{\"status\":\"ok\",\"signs\":2}"
+            assert header_of(r, "Access-Control-Allow-Origin") == "https://igt.example"
+            assert header_of(r, "Vary") == "Origin"
+            assert header_of(r, "X-Content-Type-Options") == "nosniff"
+            assert r.content_type == "application/json; charset=utf-8"
+        }
+    }
+}
+
+test "servidor: lista os clips" {
+    provide { std.sys.MemFs } {
+        let site = full_site()?
+        provide { App.Libras(site) } { assert body_of(http.call(.Get, "/api/clips")) == "[\"eu\"]" }
+        let bare = api_only()?
+        provide { App.Libras(bare) } { assert body_of(http.call(.Get, "/api/clips")) == "[]" }
+    }
+}
+
+test "servidor: responde ao preflight de CORS em qualquer caminho" {
+    provide { std.sys.MemFs } {
+        let site = full_site()?
+        provide { App.Libras(site) } {
+            for path in ["/api/signs/EU", "/qualquer/coisa"] {
+                let r = http.call(.Options, path)
+                assert r.status == 204
+                assert header_of(r, "Access-Control-Allow-Methods").contains("POST")
+                assert header_of(r, "Access-Control-Allow-Origin") == "https://igt.example"
+            }
+        }
+    }
+}
+
+test "servidor: traduz o texto e marca os clips" {
+    provide { std.sys.MemFs } {
+        let site = full_site()?
+        provide { App.Libras(site) } {
+            let r = http.call(.Post, "/api/translate", "", "{\"text\":\"  Eu não.  \"}")
+            assert r.status == 200
+            let body = body_of(r)
+            assert body.starts_with("{\"text\":\"Eu não.\",\"gloss\":[\"EU\",\"NÃO\"]")
+            // Only signs/eu.glb exists, so NÃO is spelled without clips.
+            let t = std.json.decode<libras.Translation>(body)?
+            let clips: Vec<bool> = [ s.has_clip for s in t.signs ]
+            let want: Vec<bool> = [true, false, false, false]
+            assert clips == want
+        }
+        let bare = api_only()?
+        provide { App.Libras(bare) } {
+            let t = std.json.decode<libras.Translation>(body_of(http.call(.Post, "/api/translate", "", "{\"text\":\"não\"}")))?
+            assert t.signs[0].has_clip
+        }
+    }
+}
+
+test "servidor: recusa JSON inválido e texto em falta" {
+    provide { std.sys.MemFs } {
+        let site = full_site()?
+        provide { App.Libras(site) } {
+            let broken = http.call(.Post, "/api/translate", "", "{")
+            assert broken.status == 400
+            assert body_of(broken) == "{\"error\":\"JSON inválido.\"}"
+            for body in ["{\"text\":\"   \"}", "{}", "null", "{\"text\":3}", "[1]"] {
+                let r = http.call(.Post, "/api/translate", "", body)
+                assert r.status == 400
+                assert body_of(r).contains("text")
+            }
+        }
+    }
+}
+
+test "servidor: recusa pedidos demasiado grandes" {
+    provide { std.sys.MemFs } {
+        let site = full_site()?
+        let long = ""
+        for _i in 0..MAX_BODY_BYTES { long.push("a") }
+        provide { App.Libras(site) } {
+            let r = http.call(.Post, "/api/translate", "", "{\"text\":\"$long\"}")
+            assert r.status == 413
+            assert body_of(r) == "{\"error\":\"Pedido demasiado grande.\"}"
+        }
+    }
+}
+
+test "servidor: dá a entrada de um gesto ou 404" {
+    provide { std.sys.MemFs } {
+        let site = full_site()?
+        provide { App.Libras(site) } {
+            let found = http.call(.Get, "/api/signs/N%C3%83O")
+            assert found.status == 200
+            assert body_of(found) == "{\"gloss\":\"NÃO\",\"words\":[\"não\"],\"fsw\":null}"
+            let missing = http.call(.Get, "/api/signs/BOLA")
+            assert missing.status == 404
+            assert body_of(missing) == "{\"error\":\"Gesto não encontrado.\"}"
+            assert http.call(.Get, "/api/signs/%E0%A4%A").status == 400
+        }
+    }
+}
+
+test "servidor: aceita glosas com barra" {
+    provide { std.sys.MemFs } {
+        let site = api_only()?
+        site.dictionary = libras.parse_dictionary(std.bytes.of_str("[{\"gloss\":\"TIO/TIA\"}]"))?
+        provide { App.Libras(site) } {
+            let r = http.call(.Get, "/api/signs/TIO%2FTIA")
+            assert r.status == 200
+            assert body_of(r) == "{\"gloss\":\"TIO/TIA\",\"fsw\":null}"
+        }
+    }
+}
+
+test "servidor: serve os ficheiros com o tipo certo" {
+    provide { std.sys.MemFs } {
+        let site = full_site()?
+        provide { App.Libras(site) } {
+            let clip = http.call(.Get, "/signs/eu.glb")
+            assert clip.status == 200
+            assert clip.content_type == "model/gltf-binary"
+            assert header_of(clip, "Cache-Control") == "no-cache"
+            assert body_of(clip) == "glb"
+            assert http.call(.Get, "/notas.txt").content_type == "application/octet-stream"
+            let home = http.call(.Get, "/")
+            assert home.content_type == "text/html; charset=utf-8"
+            assert body_of(home) == "<p>ok</p>"
+        }
+    }
+}
+
+test "servidor: 304 para um ficheiro que não mudou" {
+    provide { std.sys.MemFs } {
+        let site = full_site()?
+        provide { App.Libras(site) } {
+            let etag = header_of(http.call(.Get, "/signs/eu.glb"), "ETag")
+            assert !etag.is_empty()
+            assert http.call(.Get, "/signs/eu.glb", "If-None-Match: $etag\r\n").status == 304
+            assert http.call(.Get, "/signs/eu.glb", "If-None-Match: W/\"outra\"\r\n").status == 200
+        }
+    }
+}
+
+test "servidor: não deixa sair da pasta pública" {
+    provide { std.sys.MemFs } {
+        let site = full_site()?
+        provide { App.Libras(site) } {
+            for path in ["/%2e%2e%2fsegredo.txt", "/..%2fsegredo.txt", "/signs/%2e%2e/%2e%2e/segredo.txt", "/signs/falta.glb", "/signs"] {
+                let r = http.call(.Get, path)
+                assert r.status == 404
+                assert !body_of(r).contains("segredo")
+            }
+            assert http.call(.Get, "/%E0%A4%A").status == 400
+        }
+    }
+}
+
+test "servidor: sem pasta pública, só há API" {
+    provide { std.sys.MemFs } {
+        let bare = api_only()?
+        provide { App.Libras(bare) } { assert http.call(.Get, "/avatar.glb").status == 404 }
+    }
+}
+
+test "servidor: outros métodos dão 404 em JSON" {
+    provide { std.sys.MemFs } {
+        let bare = api_only()?
+        provide { App.Libras(bare) } {
+            let r = http.call(.Post, "/health")
+            assert r.status == 404
+            assert body_of(r) == "{\"error\":\"Não encontrado.\"}"
+        }
+    }
+}
+
+test "list_clips: só os .glb, sem extensão e por ordem" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("clips")?
+        for name in ["nao.GLB", "eu.glb", "notas.txt"] { std.sys.write_text("clips/$name", "x")? }
+        let want: Vec<str> = ["eu", "nao"]
+        assert list_clips("clips") == want
+        assert list_clips("nao-existe").is_empty()
+    }
+}

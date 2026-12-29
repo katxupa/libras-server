@@ -1,0 +1,69 @@
+namespace libras
+
+// Ported from the toGloss part of gloss.test.ts.
+
+priv fn no_dictionary(_word: str) -> Option<str> { .None }
+
+priv fn small_dictionary(word: str) -> Option<str> {
+    match word {
+        "ter" => .Some("TER-POSSE")
+        "trabalho" => .Some("TRABALHAR")
+        "inspeção" => .Some("INSPEÇÃO")
+        "segunda-feira" => .Some("SEGUNDA-FEIRA")
+        _ => .None
+    }
+}
+
+test "to_gloss: retira artigos, preposições e verbos de ligação" {
+    let want: Vec<str> = ["CONTRATO", "EMPRESA", "VÁLIDO"]
+    assert to_gloss("O contrato da empresa é válido.", no_dictionary) == want
+}
+
+test "to_gloss: passa os verbos conjugados ao infinitivo" {
+    let want: Vec<str> = ["EU", "TER", "FÉRIAS"]
+    assert to_gloss("Eu tenho férias", no_dictionary) == want
+}
+
+test "to_gloss: põe a negação no fim da frase" {
+    let want: Vec<str> = ["EU", "TER", "CONTRATO", "NÃO"]
+    assert to_gloss("Eu não tenho contrato.", no_dictionary) == want
+}
+
+test "to_gloss: põe a palavra interrogativa no fim das perguntas" {
+    let want: Vec<str> = ["SEU", "NOME", "QUAL"]
+    assert to_gloss("Qual é o seu nome?", no_dictionary) == want
+}
+
+test "to_gloss: fora de pergunta, 'que' é conjunção e cai" {
+    let want: Vec<str> = ["ACHO", "SIM"]
+    assert to_gloss("Acho que sim.", no_dictionary) == want
+}
+
+test "to_gloss: usa o dicionário, primeiro pelo infinitivo e depois pela forma" {
+    let want: Vec<str> = ["TER-POSSE", "TRABALHAR"]
+    assert to_gloss("Tenho trabalho", small_dictionary) == want
+}
+
+test "to_gloss: traduz por partes uma palavra composta desconhecida" {
+    let want: Vec<str> = ["INSPEÇÃO", "GERAL", "SEGUNDA-FEIRA"]
+    assert to_gloss("Inspeção-Geral na segunda-feira", small_dictionary) == want
+}
+
+test "to_gloss: traduz cada frase com as suas regras" {
+    let want: Vec<str> = ["SABER", "NÃO", "TRABALHA", "ONDE"]
+    assert to_gloss("Não sei. Onde trabalha?", no_dictionary) == want
+}
+
+test "to_gloss: a negação vem antes da palavra interrogativa" {
+    let want: Vec<str> = ["VOCÊ", "IR", "NÃO", "POR-QUE"]
+    assert to_gloss("Porque você não vai?", no_dictionary) == want
+}
+
+test "sentences_to_gloss: guarda o texto de cada frase, sem espaços à volta" {
+    let got = sentences_to_gloss("Olá. Qual é o seu nome?", no_dictionary)
+    let want: Vec<GlossedSentence> = [
+        GlossedSentence { text: "Olá", gloss: ["OLÁ"] },
+        GlossedSentence { text: "Qual é o seu nome", gloss: ["SEU", "NOME", "QUAL"] },
+    ]
+    assert got == want
+}

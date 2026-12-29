@@ -1,0 +1,122 @@
+namespace libras_app
+
+priv const HELP: str = """
+    libras            inicia o servidor
+    libras "texto"    mostra a glosa do texto
+
+    Variáveis de ambiente:
+      PORT              porta do servidor (4000)
+      HOST              0.0.0.0 aceita outras máquinas; por omissão, só esta
+      PUBLIC_DIR        pasta da página e do avatar (public)
+      DICTIONARY_PATH   dicionário (PUBLIC_DIR/dictionary.json)
+      CORS_ORIGIN       origem autorizada (http://localhost:3000)
+    """
+
+/// Where the server listens and finds its files.
+@derive(Eq, std.Show)
+pub struct Settings {
+    pub port: u16
+    pub any_host: bool
+    pub public_dir: str
+    pub dictionary_path: str
+    pub cors_origin: str
+}
+
+/// A setting with a value that makes no sense.
+@derive(Eq, std.Show)
+pub struct BadSetting {
+    pub message: str
+}
+
+pub fn read_settings() -> Settings needs { std.sys.Env } fails { BadSetting } {
+    let public_dir = std.sys.Env.var_non_empty("PUBLIC_DIR") ?? "public"
+    let host = std.sys.Env.var_non_empty("HOST") ?? "127.0.0.1"
+    if host != "127.0.0.1" && host != "localhost" && host != "0.0.0.0" {
+        fail BadSetting { message: "HOST tem de ser 127.0.0.1 ou 0.0.0.0." }
+    }
+    let port = std.num.parse_u64(std.sys.Env.var_non_empty("PORT") ?? "4000") ?? 0
+    if port == 0 || port > 65_535 { fail BadSetting { message: "PORT tem de ser um número de 1 a 65535." } }
+    Settings {
+        port: port.to_u16(),
+        any_host: host == "0.0.0.0",
+        dictionary_path: std.sys.Env.var_non_empty("DICTIONARY_PATH") ?? std.path.join(public_dir, "dictionary.json"),
+        public_dir,
+        cors_origin: std.sys.Env.var_non_empty("CORS_ORIGIN") ?? "http://localhost:3000",
+    }
+}
+
+/// The dictionary, or the example one when the full one is not there.
+pub fn load_dictionary(settings: Settings) -> libras.Dictionary
+    needs { std.sys.Fs } fails { std.sys.IoError, libras.BadDictionary }
+{
+    let example = std.path.join(settings.public_dir, "example-dictionary.json")
+    let path = if std.sys.Fs.exists(settings.dictionary_path)? { settings.dictionary_path.clone() } else { example }
+    libras.parse_dictionary(std.sys.Fs.read(path)?)?
+}
+
+/// The gloss of a text on one line.
+pub fn gloss_line(text: str, dictionary: libras.Dictionary) -> str {
+    std.text.join(libras.translate(text, dictionary, { _ => true }).gloss, " ")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            run()?
+            0
+        } catch {
+            BadSetting { message } => problem(message)
+            libras.BadDictionary { message } => problem(message)
+            libras.BadText { message } => problem(message)
+            std.sys.IoError { path, kind } => problem("Não foi possível usar $path: $kind")
+            conflict => problem("As rotas do servidor estão em conflito: $conflict")
+        }
+    }
+}
+
+priv fn problem(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    1
+}
+
+priv fn run()
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals }
+    fails { BadSetting, libras.BadDictionary, libras.BadText, std.sys.IoError, http.RouteConflict }
+{
+    let words = std.os.args()
+    if words.len() > 0 && (words[0] == "--help" || words[0] == "-h") {
+        std.sys.Stdio.write_out(HELP)?
+        return
+    }
+    let settings = read_settings()?
+    let dictionary = load_dictionary(settings)?
+    if words.len() > 0 {
+        let text = libras.check_text(std.text.join(words, " "))?
+        std.sys.Stdio.write_out("${gloss_line(text, dictionary)}\n")?
+        return
+    }
+    serve(settings, move dictionary)?
+}
+
+priv fn serve(settings: Settings, move dictionary: libras.Dictionary)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals }
+    fails { std.sys.IoError, http.RouteConflict }
+{
+    let clips = list_clips(std.path.join(settings.public_dir, "signs"))
+    let site = Site {
+        dictionary,
+        public_dir: .Some(settings.public_dir.clone()),
+        clips: .Some(clips.clone()),
+        cors_origin: settings.cors_origin.clone(),
+    }
+    let listener = http.listen_on(if settings.any_host { http.ANY_ADDR } else { http.LOOPBACK }, settings.port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    std.sys.Stdio.eprintln(
+        "Libras em http://localhost:${settings.port} (${site.dictionary.size()} gestos, ${clips.len()} clips)"
+    )
+    provide { App.Libras(site) } {
+        http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+    }
+}

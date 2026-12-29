@@ -1,0 +1,165 @@
+namespace libras
+
+/// One sign and the Portuguese words that ask for it.
+@derive(Eq, std.Show, std.Json)
+pub struct SignEntry {
+    /// The gloss in capitals, such as "TRABALHAR".
+    pub gloss: str
+    @std.Json(omit_empty) pub words: Option<Vec<str>>
+    /// The sign in SignWriting, in FSW format.
+    pub fsw: Option<str>
+    /// The name of the animation clip. By default, the gloss in lower case and
+    /// without accents.
+    @std.Json(omit_empty) pub animation: Option<str>
+}
+
+/// One sign for the avatar to make.
+@derive(Eq, std.Show)
+pub struct Sign {
+    pub gloss: str
+    pub fsw: Option<str>
+    pub animation: str
+    /// "dictionary" or "fingerspelling".
+    pub source: str
+}
+
+/// Why a dictionary was refused, in Portuguese.
+@derive(Eq, std.Show)
+pub struct BadDictionary {
+    pub message: str
+}
+
+/// The signs, with an index by gloss and another by word.
+pub struct Dictionary {
+    priv entries: Vec<SignEntry>
+    priv by_gloss: Map<str, u64>
+    priv by_word: Map<str, u64>
+}
+
+/// The clip name when an entry has none: "NÃO" gives "nao".
+pub fn default_animation(gloss: str) -> str {
+    std.text.lower(key(gloss))
+}
+
+/// Singular forms to try when a word is not in the dictionary as written.
+priv fn singular_candidates(word_key: str) -> Vec<str> {
+    let n = word_key.len()
+    if word_key.ends_with("OES") || word_key.ends_with("AES") {
+        let stem = word_key[0..n - 3]
+        return ["${stem}AO"]
+    }
+    // "trabalhadores" gives "trabalhador"; "contratos" gives "contrato".
+    if word_key.ends_with("ES") { return [word_key[0..n - 1].clone(), word_key[0..n - 2].clone()] }
+    if word_key.ends_with("S") { return [word_key[0..n - 1].clone()] }
+    []
+}
+
+pub fn Dictionary.new(move entries: Vec<SignEntry>) -> Dictionary {
+    let by_gloss: Map<str, u64> = Map.new()
+    let by_word: Map<str, u64> = Map.new()
+    for i in 0..entries.len() {
+        let gloss_key = key(entries[i].gloss)
+        // The first entry keeps a word: a rare sign must not take a common one.
+        if !by_word.contains(gloss_key) { by_word.insert(gloss_key.clone(), i) }
+        // The last entry keeps a gloss.
+        by_gloss.insert(gloss_key, i)
+        if entries[i].words is .Some(words) {
+            for word in words {
+                let word_key = key(word)
+                if !by_word.contains(word_key) { by_word.insert(word_key, i) }
+            }
+        }
+    }
+    Dictionary { entries, by_gloss, by_word }
+}
+
+/// How many different glosses there are.
+pub fn Dictionary.size(d: Dictionary) -> u64 { d.by_gloss.len() }
+
+/// The entry of a gloss, whatever its accents or capitals.
+pub fn Dictionary.find_gloss(d: Dictionary, gloss: str) -> Option<SignEntry> {
+    let .Some(i) = d.by_gloss.lookup(key(gloss)) else { return .None }
+    .Some(d.entries[i].clone())
+}
+
+/// The entry of a word, also in the plural. A gloss equal to the word beats a
+/// synonym.
+pub fn Dictionary.find_word(d: Dictionary, word: str) -> Option<SignEntry> {
+    let word_key = key(word)
+    let candidates = singular_candidates(word_key)
+    if d.find_key(word_key) is .Some(i) { return .Some(d.entries[i].clone()) }
+    for candidate in candidates {
+        if d.find_key(candidate) is .Some(i) { return .Some(d.entries[i].clone()) }
+    }
+    .None
+}
+
+priv fn Dictionary.find_key(d: Dictionary, word_key: str) -> Option<u64> {
+    if d.by_gloss.lookup(word_key) is .Some(i) { return .Some(i) }
+    d.by_word.lookup(word_key)
+}
+
+/// The sign of a gloss or, when there is none, the gloss spelled by hand.
+pub fn Dictionary.to_signs(d: Dictionary, gloss: str) -> Vec<Sign> {
+    match d.find_gloss(gloss) {
+        .Some(entry) => [to_sign(entry, "dictionary")]
+        .None => d.fingerspell(gloss)
+    }
+}
+
+/// The gloss letter by letter, in the manual alphabet. Only A to Z and 0 to 9.
+pub fn Dictionary.fingerspell(d: Dictionary, gloss: str) -> Vec<Sign> {
+    let signs: Vec<Sign> = []
+    let letters = key(gloss)
+    for c in letters.chars() {
+        let digit = c >= '0' && c <= '9'
+        if digit || (c >= 'A' && c <= 'Z') {
+            let letter_gloss = if digit { "NUMERO-" } else { "LETRA-" }
+            letter_gloss.push_char(c)
+            let entry = d.find_gloss(letter_gloss)
+                ?? SignEntry { gloss: letter_gloss, words: .None, fsw: .None, animation: .None }
+            signs.push(to_sign(entry, "fingerspelling"))
+        }
+    }
+    signs
+}
+
+priv fn to_sign(entry: SignEntry, source: str) -> Sign {
+    Sign {
+        gloss: entry.gloss.clone(),
+        fsw: entry.fsw.clone(),
+        animation: entry.animation.clone() ?? default_animation(entry.gloss),
+        source: source.clone(),
+    }
+}
+
+/// Reads the dictionary from JSON: a list of entries, each with a gloss.
+pub fn parse_dictionary(json: [u8]) -> Dictionary fails { BadDictionary } {
+    let entries = std.json.decode_bytes<Vec<SignEntry>>(json) catch {
+        _ => fail BadDictionary { message: explain_bad_json(json) }
+    }
+    for i in 0..entries.len() {
+        if entries[i].gloss.trim().is_empty() { fail BadDictionary { message: bad_entry(i) } }
+    }
+    Dictionary.new(move entries)
+}
+
+priv fn bad_entry(position: u64) -> str {
+    "Entrada inválida no dicionário, posição $position."
+}
+
+/// Reads the text again, slowly, to say which entry is wrong.
+priv fn explain_bad_json(json: [u8]) -> str {
+    let not_a_list = "O dicionário tem de ser uma lista de entradas."
+    let list = std.json.Cursor.new(json)
+    let kind = list.kind() catch { std.json.Bad { .. } => return not_a_list }
+    if kind != .Array { return not_a_list }
+    let position: u64 = 0
+    while true {
+        let next = list.next_elem() catch { std.json.Bad { .. } => return bad_entry(position) }
+        let .Some(item) = next else { break }
+        let _entry = item.decode<SignEntry>() catch { std.json.Bad { .. } => return bad_entry(position) }
+        position += 1
+    }
+    "O dicionário não é JSON válido."
+}

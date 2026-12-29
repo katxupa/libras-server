@@ -1,0 +1,105 @@
+namespace libras
+
+// Ported from dictionary.test.ts.
+
+/// JSON written with ' in place of ", to keep the tests readable.
+fn j(text: str) -> str { text.replace("'", "\"") }
+
+priv fn sample() -> Dictionary fails { BadDictionary } {
+    let json = """
+    [
+    {"gloss":"FÉRIAS","words":["férias"],"fsw":"M518x529S14c20481x471"},
+    {"gloss":"AÇÃO","words":["ação"]},
+    {"gloss":"CASA","words":["casa","lar"],"animation":"casa_v2"},
+    {"gloss":"LAR","words":["lar"]},
+    {"gloss":"LETRA-O","fsw":"M510x510S1f720490x490"},
+    {"gloss":"TRABALHADOR","words":["trabalhador"]},
+    {"gloss":"PAÍS","words":["país"]}
+    ]
+    """
+    parse_dictionary(json)?
+}
+
+priv fn gloss_of(d: Dictionary, word: str) -> str {
+    if d.find_word(word) is .Some(entry) { entry.gloss } else { "" }
+}
+
+priv fn refusal(json: str) -> str {
+    let _d = parse_dictionary(json) catch { BadDictionary { message } => return message }
+    ""
+}
+
+test "dictionary: conta as entradas" {
+    assert sample()?.size() == 7
+}
+
+test "dictionary: encontra pela glosa sem ligar a acentos" {
+    let d = sample()?
+    assert d.find_gloss("ferias") is .Some(entry) && entry.gloss == "FÉRIAS"
+    assert d.find_gloss("bola").is_none()
+}
+
+test "dictionary: encontra pela palavra e pelos plurais" {
+    let d = sample()?
+    assert gloss_of(d, "Férias") == "FÉRIAS"
+    assert gloss_of(d, "casas") == "CASA"
+    assert gloss_of(d, "ações") == "AÇÃO"
+    assert gloss_of(d, "trabalhadores") == "TRABALHADOR"
+    assert gloss_of(d, "países") == "PAÍS"
+    assert gloss_of(d, "bola") == ""
+}
+
+test "dictionary: uma glosa igual à palavra ganha a um sinónimo" {
+    assert gloss_of(sample()?, "lar") == "LAR"
+}
+
+test "dictionary: entre sinónimos ganha a primeira entrada" {
+    let d = parse_dictionary(j("[{'gloss':'CASA','words':['moradia']},{'gloss':'LAR','words':['moradia']}]"))?
+    assert gloss_of(d, "moradia") == "CASA"
+}
+
+test "dictionary: numa glosa repetida ganha a última entrada" {
+    let d = parse_dictionary(j("[{'gloss':'SIM','fsw':'A'},{'gloss':'SIM','fsw':'B'}]"))?
+    assert d.size() == 1
+    let want: Option<str> = .Some("B")
+    assert d.to_signs("SIM")[0].fsw == want
+}
+
+test "to_signs: usa o clip por omissão ou o próprio" {
+    let d = sample()?
+    let want: Vec<Sign> = [Sign {
+        gloss: "FÉRIAS", fsw: .Some("M518x529S14c20481x471"), animation: "ferias", source: "dictionary",
+    }]
+    assert d.to_signs("FÉRIAS") == want
+    assert d.to_signs("CASA")[0].animation == "casa_v2"
+}
+
+test "to_signs: soletra o que não está no dicionário" {
+    let want: Vec<Sign> = [
+        Sign { gloss: "LETRA-O", fsw: .Some("M510x510S1f720490x490"), animation: "letra-o", source: "fingerspelling" },
+        Sign { gloss: "NUMERO-2", fsw: .None, animation: "numero-2", source: "fingerspelling" },
+    ]
+    assert sample()?.to_signs("Ô-2") == want
+}
+
+test "default_animation: minúsculas e sem acentos" {
+    assert default_animation("NÃO") == "nao"
+}
+
+test "parse_dictionary: aceita entradas bem formadas" {
+    assert refusal(j("[{'gloss':'SIM','words':['sim'],'fsw':null,'animation':'sim'}]")) == ""
+    assert refusal("[]") == ""
+}
+
+test "parse_dictionary: recusa entradas mal formadas" {
+    assert refusal("[null]").contains("posição 0")
+    assert refusal(j("[{'gloss':' '}]")).contains("posição 0")
+    assert refusal(j("[{'gloss':'SIM','words':[1]}]")).contains("posição 0")
+    assert refusal(j("[{'gloss':'SIM','fsw':3}]")).contains("posição 0")
+}
+
+test "parse_dictionary: indica a posição e o tipo do erro" {
+    assert refusal(j("[{'gloss':'SIM'},{}]")).contains("posição 1")
+    assert refusal("{}").contains("lista")
+    assert refusal("").contains("lista")
+}
