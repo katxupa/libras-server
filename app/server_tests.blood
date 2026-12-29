@@ -21,7 +21,7 @@ priv fn full_site() -> Site needs { std.sys.Fs } fails { std.sys.IoError, libras
         dictionary: libras.parse_dictionary(std.bytes.of_str(DICTIONARY))?,
         public_dir: .Some("public"),
         clips: .Some(list_clips("public/signs")),
-        cors_origin: "https://igt.example",
+        cors_origin: "https://site.example",
     }
 }
 
@@ -51,7 +51,7 @@ test "servidor: health com o número de gestos e os cabeçalhos" {
             let r = http.call(.Get, "/health")
             assert r.status == 200
             assert body_of(r) == "{\"status\":\"ok\",\"signs\":2}"
-            assert header_of(r, "Access-Control-Allow-Origin") == "https://igt.example"
+            assert header_of(r, "Access-Control-Allow-Origin") == "https://site.example"
             assert header_of(r, "Vary") == "Origin"
             assert header_of(r, "X-Content-Type-Options") == "nosniff"
             assert r.content_type == "application/json; charset=utf-8"
@@ -76,7 +76,7 @@ test "servidor: responde ao preflight de CORS em qualquer caminho" {
                 let r = http.call(.Options, path)
                 assert r.status == 204
                 assert header_of(r, "Access-Control-Allow-Methods").contains("POST")
-                assert header_of(r, "Access-Control-Allow-Origin") == "https://igt.example"
+                assert header_of(r, "Access-Control-Allow-Origin") == "https://site.example"
             }
         }
     }

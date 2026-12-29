@@ -19,15 +19,15 @@ test "translate: dá a glosa e os gestos, soletrando o que falta" {
     {"gloss":"NÃO","words":["não"]}
     ]
     """)?
-    let result = translate("Eu não trabalho na IGT.", d, all_clips)
-    let gloss: Vec<str> = ["EU", "TRABALHAR", "IGT", "NÃO"]
+    let result = translate("Eu não trabalho na ONU.", d, all_clips)
+    let gloss: Vec<str> = ["EU", "TRABALHAR", "ONU", "NÃO"]
     assert result.gloss == gloss
     let signs: Vec<str> = [
         "EU:dictionary:0",
         "TRABALHAR:dictionary:1",
-        "LETRA-I:fingerspelling:2",
-        "LETRA-G:fingerspelling:2",
-        "LETRA-T:fingerspelling:2",
+        "LETRA-O:fingerspelling:2",
+        "LETRA-N:fingerspelling:2",
+        "LETRA-U:fingerspelling:2",
         "NÃO:dictionary:3",
     ]
     assert summary(result) == signs
