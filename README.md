@@ -27,6 +27,23 @@ O avatar e o dicionário completo não estão no repositório, porque as licenç
 ainda não foram confirmadas. Sem eles, a página mostra só a glosa e usa
 `public/example-dictionary.json`.
 
+## Docker
+
+Não precisa de instalar Blood nem Node. Funciona também no Docker Desktop para Windows.
+
+```sh
+docker build -t libras .
+docker run --rm -p 127.0.0.1:4000:4000 libras        # http://localhost:4000
+docker run --rm libras "Qual é o seu nome?"          # SEU NOME QUAL
+```
+
+Assim só o próprio computador lhe chega. Com `-p 4000:4000`, toda a rede chega.
+Para usar outro dicionário, junte
+`-v /caminho/dicionario.json:/data/d.json:ro -e DICTIONARY_PATH=/data/d.json`.
+
+Se importou o avatar e o dicionário, eles ficam dentro da imagem: não a publique
+sem confirmar as licenças.
+
 ## Usar
 
 ```sh

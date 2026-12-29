@@ -1,0 +1,8 @@
+.git
+.blood
+Dockerfile
+README.md
+libras
+public/libras.wasm
+public/clips.json
+tests

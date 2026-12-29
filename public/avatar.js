@@ -7,6 +7,8 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 const BLEND = 0.25;
 /** Seconds to hold a finished sign, so it can be read. */
 const HOLD = 0.35;
+/** Metres to each side of the body that a sign may use. */
+const REACH = 0.75;
 
 export class Avatar {
   speed = 1;
@@ -47,14 +49,18 @@ export class Avatar {
     const head = new THREE.Vector3();
     body.updateMatrixWorld(true);
     body.getObjectByName("Head").getWorldPosition(head);
-    camera.position.set(0, head.y - 0.25, 2.3);
-    camera.lookAt(0, head.y - 0.3, 0);
-
     const resize = () => {
       const { clientWidth: width, clientHeight: height } = canvas;
       if (!width || !height) return;
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
+      // On a narrow screen, step back until the open arms fit.
+      const slope = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const distance = Math.max(2.3, REACH / (slope * camera.aspect));
+      // Aim lower from further away, so the head stays near the top.
+      const middle = head.y - 0.3 * (distance / 2.3);
+      camera.position.set(0, middle + 0.05, distance);
+      camera.lookAt(0, middle, 0);
       camera.updateProjectionMatrix();
     };
     new ResizeObserver(resize).observe(canvas);
@@ -62,8 +68,9 @@ export class Avatar {
 
     const clock = new THREE.Clock();
     renderer.setAnimationLoop(() => {
-      // A tab that was hidden gives one huge step: do not jump over signs.
-      const delta = Math.min(clock.getDelta(), 0.1) * this.speed;
+      // A tab that was hidden gives one huge step: do not jump over signs. A
+      // slow computer still keeps time, down to two frames a second.
+      const delta = Math.min(clock.getDelta(), 0.5) * this.speed;
       this.#mixer.update(delta);
       for (const wait of this.#waits) {
         wait.left -= delta;
